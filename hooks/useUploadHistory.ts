@@ -172,12 +172,13 @@ export function useUploadHistory(unlocked: boolean, backendUrl: string, selected
   };
 
   const refreshPendingStatuses = async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (statusRefreshLockRef.current) return;
     statusRefreshLockRef.current = true;
     try {
       const { data, error } = await supabase
         .from('audio_uploads')
-        .select('*')
+        .select('asset_id, status')
         .eq('status', 'Pending');
 
       if (error || !data || data.length === 0) return;

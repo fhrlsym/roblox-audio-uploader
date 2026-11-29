@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2, ChevronDown, CloudUpload, History as HistoryIcon, LockKeyhole, Music, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
@@ -9,14 +10,35 @@ import S2Logo from '../components/S2Logo';
 import InputSection from '../components/InputSection';
 import TuningSection from '../components/TuningSection';
 import OutputSection from '../components/OutputSection';
-import SpooferSection from '../components/SpooferSection';
-import DumperSection from '../components/DumperSection';
-import ObfuscatorSection from '../components/ObfuscatorSection';
-import AccountModal from '../components/AccountModal';
-import UploadHistory from '../components/UploadHistory';
+
+// Dynamic imports for code splitting & faster initial load
+const SpooferSection = dynamic(() => import('../components/SpooferSection'), {
+  loading: () => <div className="p-8 text-center text-sm font-mono text-[var(--text-40)]">Memuat Spoofer...</div>,
+  ssr: false,
+});
+const DumperSection = dynamic(() => import('../components/DumperSection'), {
+  loading: () => <div className="p-8 text-center text-sm font-mono text-[var(--text-40)]">Memuat Dumper...</div>,
+  ssr: false,
+});
+const ObfuscatorSection = dynamic(() => import('../components/ObfuscatorSection'), {
+  loading: () => <div className="p-8 text-center text-sm font-mono text-[var(--text-40)]">Memuat Obfuscator...</div>,
+  ssr: false,
+});
+const AccountModal = dynamic(() => import('../components/AccountModal'), {
+  ssr: false,
+});
+const UploadHistory = dynamic(() => import('../components/UploadHistory'), {
+  loading: () => <div className="p-6 text-center text-sm font-mono text-[var(--text-40)]">Memuat History...</div>,
+  ssr: false,
+});
+const GitHubExportModal = dynamic(() => import('../components/GitHubExportModal'), {
+  ssr: false,
+});
+const DevPanel = dynamic(() => import('../components/DevPanel'), {
+  ssr: false,
+});
+
 import VersionChecker from '../components/VersionChecker';
-import GitHubExportModal from '../components/GitHubExportModal';
-import DevPanel from '../components/DevPanel';
 import { ToastProvider } from '../components/Toast';
 import { cleanSongTitle } from '../lib/ui';
 import { useSavedAccounts } from '../hooks/useSavedAccounts';
@@ -146,11 +168,33 @@ export default function Home() {
     if (settings.youtubeCookies) setYoutubeCookies(settings.youtubeCookies);
   }, []);
 
-  // Periodic quota & status refresh
+  // Periodic quota & status refresh (with Visibility State check & tab focus wake-up)
   useEffect(() => {
     if (!unlocked) return;
-    const quotaTimer = setInterval(refreshAccountQuotas, 60000);
-    const statusTimer = setInterval(refreshPendingStatuses, 5000);
+
+    const runQuotaRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshAccountQuotas();
+      }
+    };
+
+    const runStatusRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        refreshPendingStatuses();
+      }
+    };
+
+    // Wake up and refresh immediately when user switches back to the tab
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runStatusRefresh();
+        runQuotaRefresh();
+      }
+    };
+
+    const quotaTimer = setInterval(runQuotaRefresh, 60000);
+    const statusTimer = setInterval(runStatusRefresh, 8000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // Dev panel shortcut: Ctrl+Shift+D
     const onKey = (e: KeyboardEvent) => {
@@ -164,6 +208,7 @@ export default function Home() {
     return () => {
       clearInterval(quotaTimer);
       clearInterval(statusTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('keydown', onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

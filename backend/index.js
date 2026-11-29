@@ -90,11 +90,11 @@ async function getDiskUsage() {
 function countTempFiles() {
   let temp = 0, output = 0, upload = 0;
   try {
-    temp = readdirSync('.').filter((f) => f.startsWith('temp_')).length;
-    output = readdirSync('.').filter((f) => f.startsWith('output_')).length;
+    temp = readdirSync(BACKEND_ROOT).filter((f) => f.startsWith('temp_')).length;
+    output = readdirSync(BACKEND_ROOT).filter((f) => f.startsWith('output_')).length;
   } catch { /* ignore */ }
   try {
-    upload = readdirSync('uploads').length;
+    upload = readdirSync(join(BACKEND_ROOT, 'uploads')).length;
   } catch { /* ignore */ }
   return { temp, output, upload };
 }
@@ -175,9 +175,9 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: err.message || 'Internal Server Error' });
 });
 
-// Periodic temp file cleanup
+// Periodic temp file cleanup (sweeps orphan temp files older than 15 minutes)
 function sweepOldFiles() {
-  const cutoff = Date.now() - 45 * 60 * 1000;
+  const cutoff = Date.now() - 15 * 60 * 1000;
   const check = (dir, prefix) => {
     let entries;
     try { entries = readdirSync(dir); } catch { return; }
@@ -188,7 +188,7 @@ function sweepOldFiles() {
         const st = statSync(p);
         if (st.isFile() && st.mtimeMs < cutoff) {
           unlinkSync(p);
-          console.log('Swept old file:', f);
+          console.log('[Auto-Reaper] Swept old file:', f);
         }
       } catch { /* ignore */ }
     }
@@ -199,7 +199,9 @@ function sweepOldFiles() {
   check(BACKEND_ROOT, 'cookies_');
   check(join(BACKEND_ROOT, 'uploads'), '');
 }
-setInterval(sweepOldFiles, 10 * 60 * 1000);
+// Run once on server startup, then every 5 minutes
+sweepOldFiles();
+setInterval(sweepOldFiles, 5 * 60 * 1000);
 
 // Keep-alive self-ping to prevent Railway free plan cold start
 const KEEP_ALIVE_URL = process.env.RAILWAY_PUBLIC_URL || process.env.BACKEND_URL;
