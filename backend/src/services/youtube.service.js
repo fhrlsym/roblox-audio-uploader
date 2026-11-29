@@ -140,29 +140,35 @@ async function runYtdl(args, cookiesFile, client = 'android') {
   return stdout;
 }
 
-// Player clients prioritized to bypass SABR and YouTube bot checks:
-// Only try top 3 clients so requests fail fast (in 4-6 seconds) instead of hanging for 50 seconds.
-const CLIENTS_PRIORITY = ['android', 'tv_downgraded', 'default'];
+// Clients for cookie-authenticated requests (android does NOT support cookies in yt-dlp)
+const CLIENTS_FOR_COOKIES = ['default', 'tv_downgraded', 'web'];
+// Clients for anonymous / no-cookie requests (android works best here)
+const CLIENTS_NO_COOKIES = ['android', 'tv_downgraded', 'default'];
 
-const MAX_ATTEMPTS = 3;
-const RETRY_DEADLINE_MS = 25 * 1000;
+const RETRY_DEADLINE_MS = 35 * 1000;
 
 /**
- * Try a command across cookie jar x player client (max 3 fast attempts).
+ * Try a command across cookie jar pool x player client.
+ * Automatically tries next jar in the pool if one gets a bot-check or error.
  */
 async function withRetry(args, cookieFiles) {
   const pool = Array.isArray(cookieFiles) ? cookieFiles.filter(Boolean) : [];
   let lastError;
   let attempts = 0;
   const startedAt = Date.now();
+  const maxAttempts = Math.min(12, Math.max(4, pool.length * 2));
 
   const scenarios = [];
-  if (pool.length > 0) scenarios.push({ jar: pool[0], label: 'jar:1' });
+  for (let i = 0; i < pool.length; i++) {
+    scenarios.push({ jar: pool[i], label: `jar:${i + 1}` });
+  }
   scenarios.push({ jar: null, label: 'no-cookies' });
 
   for (const scenario of scenarios) {
-    for (const client of CLIENTS_PRIORITY) {
-      if (attempts >= MAX_ATTEMPTS || Date.now() - startedAt > RETRY_DEADLINE_MS) {
+    const clients = scenario.jar ? CLIENTS_FOR_COOKIES : CLIENTS_NO_COOKIES;
+
+    for (const client of clients) {
+      if (attempts >= maxAttempts || Date.now() - startedAt > RETRY_DEADLINE_MS) {
         const err = createYoutubeError(lastError, pool.length > 0);
         err.attempts = attempts;
         err.timedOut = true;
@@ -178,6 +184,12 @@ async function withRetry(args, cookieFiles) {
         const raw = errorText(error);
         const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
         logger.warn(`[yt] attempt #${attempts} client=${client} ${scenario.label} failed: ${short.slice(0, 260)}`);
+
+        // If this jar hit an authentication or bot error, break early to try the NEXT jar
+        if (scenario.jar && (isCookieError(raw) || isBotError(raw))) {
+          logger.warn(`[yt] ${scenario.label} blocked/expired — switching to next jar`);
+          break;
+        }
       }
     }
   }
