@@ -141,31 +141,14 @@ async function runYtdl(args, cookiesFile, client = 'android') {
 }
 
 // Player clients prioritized to bypass SABR and YouTube bot checks:
-// 'android' and 'tv_downgraded' are top priority because they serve clean streams without SABR lock.
-const CLIENTS_PRIORITY = ['android', 'tv_downgraded', 'android_vr', 'web_creator', 'mweb', 'web_safari', 'default'];
+// Only try top 3 clients so requests fail fast (in 4-6 seconds) instead of hanging for 50 seconds.
+const CLIENTS_PRIORITY = ['android', 'tv_downgraded', 'default'];
 
-function shuffle(list) {
-  const arr = [...list];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-// Each "wave" tries clients. First wave keeps priority order (android first for instant success),
-// subsequent waves shuffle to explore alternatives if a rate limit occurs.
-const MAX_WAVES = 3;
-// Hard ceiling for the whole retry loop so a request can't hang for minutes.
-const RETRY_DEADLINE_MS = 90 * 1000;
+const MAX_ATTEMPTS = 3;
+const RETRY_DEADLINE_MS = 25 * 1000;
 
 /**
- * Try a command across every combination of cookie jar x player client.
- *
- * - `cookieFiles` is a pool of prepared cookies.txt paths (may be empty).
- * - On a bot check we rotate to the next cookie jar and player client.
- * - A jar rejected as invalid (cookie error) is dropped for the rest of the run.
- * - The last wave also tries with no cookies as a final fallback.
+ * Try a command across cookie jar x player client (max 3 fast attempts).
  */
 async function withRetry(args, cookieFiles) {
   const pool = Array.isArray(cookieFiles) ? cookieFiles.filter(Boolean) : [];
@@ -173,53 +156,28 @@ async function withRetry(args, cookieFiles) {
   let attempts = 0;
   const startedAt = Date.now();
 
-  // Track jars that YouTube explicitly rejected so we don't keep retrying them.
-  const deadJars = new Set();
+  const scenarios = [];
+  if (pool.length > 0) scenarios.push({ jar: pool[0], label: 'jar:1' });
+  scenarios.push({ jar: null, label: 'no-cookies' });
 
-  for (let wave = 0; wave < MAX_WAVES; wave++) {
-    const scenarios = [];
-    const livePool = pool.filter((f) => !deadJars.has(f));
-    if (livePool.length > 0) scenarios.push({ jars: livePool, label: 'cookies' });
-    // Always include a no-cookies attempt because android/tv_downgraded often succeeds without any cookies
-    scenarios.push({ jars: [null], label: 'no-cookies' });
+  for (const scenario of scenarios) {
+    for (const client of CLIENTS_PRIORITY) {
+      if (attempts >= MAX_ATTEMPTS || Date.now() - startedAt > RETRY_DEADLINE_MS) {
+        const err = createYoutubeError(lastError, pool.length > 0);
+        err.attempts = attempts;
+        err.timedOut = true;
+        throw err;
+      }
 
-    for (const scenario of scenarios) {
-      for (const jar of scenario.jars) {
-        const jarLabel = jar ? `jar:${pool.indexOf(jar) + 1}` : 'no-cookies';
-        // Wave 1: deterministic priority order (android first). Waves 2+: shuffled.
-        const clients = wave === 0 ? [...CLIENTS_PRIORITY] : shuffle(CLIENTS_PRIORITY);
-
-        for (const client of clients) {
-          if (Date.now() - startedAt > RETRY_DEADLINE_MS) {
-            const err = createYoutubeError(lastError, pool.length > 0);
-            err.attempts = attempts;
-            err.timedOut = true;
-            throw err;
-          }
-
-          attempts++;
-          try {
-            logger.info(`[yt] attempt #${attempts} client=${client} ${jarLabel} (wave ${wave + 1})`);
-            return await runYtdl(args, jar, client);
-          } catch (error) {
-            lastError = error;
-            const raw = errorText(error);
-            const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
-            logger.warn(`[yt] attempt #${attempts} client=${client} ${jarLabel} failed: ${short.slice(0, 260)}`);
-
-            // A jar explicitly rejected as invalid is dead — drop it and move on.
-            if (jar && isCookieError(raw)) {
-              deadJars.add(jar);
-              logger.warn(`[yt] ${jarLabel} rejected as invalid — dropping this jar`);
-              break;
-            }
-
-            // Bot-check / rate-limit: back off briefly before the next attempt.
-            if (isBotError(raw)) {
-              await sleep(600 + wave * 900 + Math.floor(Math.random() * 400));
-            }
-          }
-        }
+      attempts++;
+      try {
+        logger.info(`[yt] attempt #${attempts} client=${client} ${scenario.label}`);
+        return await runYtdl(args, scenario.jar, client);
+      } catch (error) {
+        lastError = error;
+        const raw = errorText(error);
+        const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
+        logger.warn(`[yt] attempt #${attempts} client=${client} ${scenario.label} failed: ${short.slice(0, 260)}`);
       }
     }
   }
