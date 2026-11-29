@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     librsvg2-dev \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /opt/bgutil-ytdlp-pot-provider \
-    && curl --fail --location https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/1.3.1.tar.gz \
+    && curl --fail --location https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/2.0.2.tar.gz \
         | tar -xz --strip-components=1 -C /opt/bgutil-ytdlp-pot-provider \
     && cd /opt/bgutil-ytdlp-pot-provider/server \
     && npm ci \
@@ -38,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -L -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
     && chmod +x /usr/local/bin/yt-dlp \
     && mkdir -p /root/.config/yt-dlp/plugins \
-    && curl -L -o /root/.config/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/1.3.1/bgutil-ytdlp-pot-provider.zip \
+    && curl -L -o /root/.config/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/2.0.2/bgutil-ytdlp-pot-provider.zip \
     && curl -L -o /tmp/luau.zip https://github.com/luau-lang/luau/releases/download/0.733/luau-ubuntu.zip \
     && unzip -o -j /tmp/luau.zip luau -d /usr/local/bin/ \
     && chmod +x /usr/local/bin/luau \
@@ -60,6 +60,7 @@ COPY . .
 ENV PORT=3001
 ENV YTDLP_PATH=/usr/local/bin/yt-dlp
 ENV YOUTUBE_POT_PROVIDER_URL=http://127.0.0.1:4416
+ENV YT_DLP_POT_PROVIDER_URL=http://127.0.0.1:4416
 EXPOSE 3001
 
 CMD ["bash", "start.sh"]
