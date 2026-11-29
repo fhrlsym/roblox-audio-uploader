@@ -14,36 +14,10 @@ else
   echo "[start] PO Token provider: unavailable, continuing with yt-dlp fallback"
 fi
 
-# 2. Setup Cloudflare WARP SOCKS5 proxy via wgcf + wireproxy
-if command -v wireproxy >/dev/null 2>&1 && command -v wgcf >/dev/null 2>&1; then
-  echo "[start] Initializing Cloudflare WARP..."
-  mkdir -p /root/.warp
-  cd /root/.warp
-  if [ ! -f "wgcf-profile.conf" ]; then
-    wgcf register --accept-tos >/dev/null 2>&1 || true
-    wgcf generate >/dev/null 2>&1 || true
-    if [ -f "wgcf-profile.conf" ]; then
-      cat >> wgcf-profile.conf << 'EOF'
-
-[Socks5]
-BindAddress = 127.0.0.1:1080
-EOF
-    fi
-  fi
-  if [ -f "wgcf-profile.conf" ]; then
-    wireproxy -c wgcf-profile.conf >/dev/null 2>&1 &
-    WARP_PID=$!
-    sleep 3
-    if kill -0 "$WARP_PID" 2>/dev/null && curl --socks5 127.0.0.1:1080 -fsS --max-time 4 https://cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
-      echo "[start] Cloudflare WARP SOCKS5 proxy: tested & active on 127.0.0.1:1080"
-      export YTDLP_PROXY="socks5://127.0.0.1:1080"
-    else
-      echo "[start] Cloudflare WARP failed connectivity test; using direct connection (no proxy)"
-      kill -9 "$WARP_PID" 2>/dev/null || true
-    fi
-  fi
-  cd /srv/backend
-fi
+# 2. Cloudflare WARP SOCKS5 proxy (disabled: Cloudflare WARP resets TLS handshakes with YouTube)
+# if command -v wireproxy >/dev/null 2>&1 && command -v wgcf >/dev/null 2>&1; then
+#   ...
+# fi
 
 echo "[start] Starting backend..."
 exec node index.js
