@@ -33,12 +33,13 @@ EOF
   if [ -f "wgcf-profile.conf" ]; then
     wireproxy -c wgcf-profile.conf >/dev/null 2>&1 &
     WARP_PID=$!
-    sleep 2
-    if kill -0 "$WARP_PID" 2>/dev/null; then
-      echo "[start] Cloudflare WARP SOCKS5 proxy: ready on 127.0.0.1:1080"
+    sleep 3
+    if kill -0 "$WARP_PID" 2>/dev/null && curl --socks5 127.0.0.1:1080 -fsS --max-time 4 https://cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
+      echo "[start] Cloudflare WARP SOCKS5 proxy: tested & active on 127.0.0.1:1080"
       export YTDLP_PROXY="socks5://127.0.0.1:1080"
     else
-      echo "[start] WARP proxy failed to start; using direct connection"
+      echo "[start] Cloudflare WARP failed connectivity test; using direct connection (no proxy)"
+      kill -9 "$WARP_PID" 2>/dev/null || true
     fi
   fi
   cd /srv/backend
