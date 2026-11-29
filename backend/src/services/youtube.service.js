@@ -105,18 +105,31 @@ function createYoutubeError(error, hadCookies) {
   return youtubeError;
 }
 
-async function runYtdl(args, cookiesFile) {
+async function runYtdl(args, cookiesFile, client = 'android') {
+  const extractorParts = [
+    `youtubepot-bgutilhttp:base_url=${YOUTUBE_POT_PROVIDER_URL}`,
+  ];
+  if (client && client !== 'default') {
+    extractorParts.push(`youtube:player_client=${client}`);
+  }
+
   const baseArgs = [
     '--no-warnings',
     '--no-check-certificates',
     '--no-playlist',
-    '--socket-timeout', '20',
+    '--socket-timeout', '25',
     '--retries', '2',
     '--fragment-retries', '2',
     '--referer', 'https://www.youtube.com/',
     '--js-runtimes', 'node',
-    '--extractor-args', `youtubepot-bgutilhttp:base_url=${YOUTUBE_POT_PROVIDER_URL}`,
+    '--extractor-args', extractorParts.join(';'),
   ];
+
+  const proxy = process.env.YTDLP_PROXY || process.env.PROXY_URL;
+  if (proxy) {
+    baseArgs.push('--proxy', proxy);
+  }
+
   if (cookiesFile) baseArgs.push('--cookies', cookiesFile);
 
   const { stdout } = await execFileAsync(YTDLP, [...baseArgs, ...args], {
@@ -126,10 +139,9 @@ async function runYtdl(args, cookiesFile) {
   return stdout;
 }
 
-// Player clients to rotate through. Order is shuffled per attempt so we don't
-// repeat the same (already block-listed) client first every single time.
-const CLIENTS_WITH_COOKIES = ['web', 'mweb', 'web_safari', 'tv', 'web_embedded', 'default'];
-const CLIENTS_NO_COOKIES = ['tv', 'web_embedded', 'mweb', 'android_vr', 'web_safari', 'ios', 'android', 'default'];
+// Player clients prioritized to bypass SABR and YouTube bot checks:
+// 'android' and 'tv_downgraded' are top priority because they serve clean streams without SABR lock.
+const CLIENTS_PRIORITY = ['android', 'tv_downgraded', 'android_vr', 'web_creator', 'mweb', 'web_safari', 'default'];
 
 function shuffle(list) {
   const arr = [...list];
@@ -140,8 +152,8 @@ function shuffle(list) {
   return arr;
 }
 
-// Each "wave" runs the given client list in random order. Multiple waves plus a
-// short backoff give transient YouTube bot-checks a chance to clear.
+// Each "wave" tries clients. First wave keeps priority order (android first for instant success),
+// subsequent waves shuffle to explore alternatives if a rate limit occurs.
 const MAX_WAVES = 3;
 // Hard ceiling for the whole retry loop so a request can't hang for minutes.
 const RETRY_DEADLINE_MS = 90 * 1000;
@@ -164,18 +176,17 @@ async function withRetry(args, cookieFiles) {
   const deadJars = new Set();
 
   for (let wave = 0; wave < MAX_WAVES; wave++) {
-    // Scenario 0: with cookies (rotated per wave). Scenario 1 (last wave only):
-    // no cookies, as a last-ditch attempt.
     const scenarios = [];
     const livePool = pool.filter((f) => !deadJars.has(f));
-    if (livePool.length > 0) scenarios.push({ jars: shuffle(livePool), label: 'cookies' });
-    if (wave === MAX_WAVES - 1) scenarios.push({ jars: [null], label: 'no-cookies' });
-    if (scenarios.length === 0) scenarios.push({ jars: [null], label: 'no-cookies' });
+    if (livePool.length > 0) scenarios.push({ jars: livePool, label: 'cookies' });
+    // Always include a no-cookies attempt because android/tv_downgraded often succeeds without any cookies
+    scenarios.push({ jars: [null], label: 'no-cookies' });
 
     for (const scenario of scenarios) {
       for (const jar of scenario.jars) {
         const jarLabel = jar ? `jar:${pool.indexOf(jar) + 1}` : 'no-cookies';
-        const clients = shuffle(jar ? CLIENTS_WITH_COOKIES : CLIENTS_NO_COOKIES);
+        // Wave 1: deterministic priority order (android first). Waves 2+: shuffled.
+        const clients = wave === 0 ? [...CLIENTS_PRIORITY] : shuffle(CLIENTS_PRIORITY);
 
         for (const client of clients) {
           if (Date.now() - startedAt > RETRY_DEADLINE_MS) {
@@ -188,13 +199,7 @@ async function withRetry(args, cookieFiles) {
           attempts++;
           try {
             logger.info(`[yt] attempt #${attempts} client=${client} ${jarLabel} (wave ${wave + 1})`);
-            if (client === 'default') {
-              return await runYtdl(args, jar);
-            }
-            return await runYtdl(
-              [...args, '--extractor-args', `youtube:player_client=${client}`],
-              jar,
-            );
+            return await runYtdl(args, jar, client);
           } catch (error) {
             lastError = error;
             const raw = errorText(error);
@@ -246,11 +251,8 @@ export async function downloadYoutubeMp3({ url, speed = 1.0, amplify = 0, cookie
       '--no-simulate',
       cleanYoutubeUrl(url),
       '--output', `${tempBase}.%(ext)s`,
-      '--format', 'bestaudio/best',
+      '--format', 'bestaudio/18/best',
     ];
-    if (cookieFiles.length === 0) {
-      ytArgs.push('--downloader', 'aria2c', '--downloader-args', 'aria2c:-j 4 -x 4 -k 1M');
-    }
 
     logger.info(`[yt] download start video=${videoId} cookieJars=${cookieFiles.length} speed=${speed} amplify=${amplify}`);
 

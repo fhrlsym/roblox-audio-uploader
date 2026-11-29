@@ -154,7 +154,8 @@ app.get('/api/health', async (req, res) => {
     flags: {
       youtubeCookies: getYoutubeCookiesPool().length > 0,
       youtubeCookieJars: getYoutubeCookiesPool().length,
-      potProvider: Boolean(process.env.YOUTUBE_POT_PROVIDER_URL),
+      potProvider: Boolean(process.env.YOUTUBE_POT_PROVIDER_URL || process.env.YT_DLP_POT_PROVIDER_URL),
+      warpProxy: Boolean(process.env.YTDLP_PROXY || process.env.PROXY_URL),
     },
   };
 
