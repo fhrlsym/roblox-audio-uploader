@@ -41,13 +41,11 @@ export async function runFFmpeg(inputPath, outputPath, speed = 1.0, amplify = 0)
     }
 
     command
-      .audioBitrate(192)
+      .audioBitrate(256)
       .audioCodec('libmp3lame')
+      .audioFrequency(48000)
       .toFormat('mp3')
-      .outputOptions([
-        '-map_metadata', '-1',
-        '-threads', '0'
-      ])
+      .outputOptions('-map_metadata', '-1')
       .on('start', (cmd) => console.log('[FFmpeg] Command:', cmd))
       .on('end', resolve)
       .on('error', reject)

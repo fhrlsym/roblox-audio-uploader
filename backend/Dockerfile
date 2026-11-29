@@ -46,13 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -L -o /tmp/lune.zip https://github.com/lune-org/lune/releases/download/v0.10.4/lune-0.10.4-linux-x86_64.zip \
     && unzip -o -j /tmp/lune.zip -d /usr/local/bin/ \
     && chmod +x /usr/local/bin/lune \
-    && rm /tmp/lune.zip \
-    && curl -fsSL -o /usr/local/bin/wgcf https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64 \
-    && chmod +x /usr/local/bin/wgcf \
-    && curl -fsSL -o /tmp/wireproxy.tar.gz https://github.com/windtf/wireproxy/releases/download/v1.1.3/wireproxy_linux_amd64.tar.gz \
-    && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin/ wireproxy \
-    && chmod +x /usr/local/bin/wireproxy \
-    && rm -f /tmp/wireproxy.tar.gz
+    && rm /tmp/lune.zip
 
 COPY --from=pot-builder /opt/bgutil-ytdlp-pot-provider /opt/bgutil-ytdlp-pot-provider
 
@@ -65,7 +59,6 @@ COPY . .
 
 ENV PORT=3001
 ENV YTDLP_PATH=/usr/local/bin/yt-dlp
-ENV YT_DLP_POT_PROVIDER_URL=http://127.0.0.1:4416
 ENV YOUTUBE_POT_PROVIDER_URL=http://127.0.0.1:4416
 EXPOSE 3001
 

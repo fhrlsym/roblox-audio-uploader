@@ -105,31 +105,18 @@ function createYoutubeError(error, hadCookies) {
   return youtubeError;
 }
 
-async function runYtdl(args, cookiesFile, client = 'android') {
-  const extractorParts = [
-    `youtubepot-bgutilhttp:base_url=${YOUTUBE_POT_PROVIDER_URL}`,
-  ];
-  if (client && client !== 'default') {
-    extractorParts.push(`youtube:player_client=${client}`);
-  }
-
+async function runYtdl(args, cookiesFile) {
   const baseArgs = [
     '--no-warnings',
     '--no-check-certificates',
     '--no-playlist',
-    '--socket-timeout', '25',
-    '--retries', '3',
-    '--fragment-retries', '3',
+    '--socket-timeout', '20',
+    '--retries', '2',
+    '--fragment-retries', '2',
     '--referer', 'https://www.youtube.com/',
     '--js-runtimes', 'node',
-    '--extractor-args', extractorParts.join(';'),
+    '--extractor-args', `youtubepot-bgutilhttp:base_url=${YOUTUBE_POT_PROVIDER_URL}`,
   ];
-
-  const proxy = process.env.YTDLP_PROXY || process.env.PROXY_URL;
-  if (proxy) {
-    baseArgs.push('--proxy', proxy);
-  }
-
   if (cookiesFile) baseArgs.push('--cookies', cookiesFile);
 
   const { stdout } = await execFileAsync(YTDLP, [...baseArgs, ...args], {
@@ -139,55 +126,93 @@ async function runYtdl(args, cookiesFile, client = 'android') {
   return stdout;
 }
 
-// Clients for cookie-authenticated requests (android does NOT support cookies in yt-dlp)
-const CLIENTS_FOR_COOKIES = ['default', 'tv_downgraded', 'web'];
-// Clients for anonymous / no-cookie requests (android works best here)
-const CLIENTS_NO_COOKIES = ['android', 'tv_downgraded', 'default'];
+// Player clients to rotate through. Order is shuffled per attempt so we don't
+// repeat the same (already block-listed) client first every single time.
+const CLIENTS_WITH_COOKIES = ['web', 'mweb', 'web_safari', 'tv', 'web_embedded', 'default'];
+const CLIENTS_NO_COOKIES = ['tv', 'web_embedded', 'mweb', 'android_vr', 'web_safari', 'ios', 'android', 'default'];
 
-const RETRY_DEADLINE_MS = 35 * 1000;
+function shuffle(list) {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// Each "wave" runs the given client list in random order. Multiple waves plus a
+// short backoff give transient YouTube bot-checks a chance to clear.
+const MAX_WAVES = 3;
+// Hard ceiling for the whole retry loop so a request can't hang for minutes.
+const RETRY_DEADLINE_MS = 90 * 1000;
 
 /**
- * Try a command across cookie jar pool x player client.
- * Automatically tries next jar in the pool if one gets a bot-check or error.
+ * Try a command across every combination of cookie jar x player client.
+ *
+ * - `cookieFiles` is a pool of prepared cookies.txt paths (may be empty).
+ * - On a bot check we rotate to the next cookie jar and player client.
+ * - A jar rejected as invalid (cookie error) is dropped for the rest of the run.
+ * - The last wave also tries with no cookies as a final fallback.
  */
 async function withRetry(args, cookieFiles) {
   const pool = Array.isArray(cookieFiles) ? cookieFiles.filter(Boolean) : [];
   let lastError;
   let attempts = 0;
   const startedAt = Date.now();
-  const maxAttempts = Math.min(12, Math.max(4, pool.length * 2));
 
-  const scenarios = [];
-  for (let i = 0; i < pool.length; i++) {
-    scenarios.push({ jar: pool[i], label: `jar:${i + 1}` });
-  }
-  scenarios.push({ jar: null, label: 'no-cookies' });
+  // Track jars that YouTube explicitly rejected so we don't keep retrying them.
+  const deadJars = new Set();
 
-  for (const scenario of scenarios) {
-    const clients = scenario.jar ? CLIENTS_FOR_COOKIES : CLIENTS_NO_COOKIES;
+  for (let wave = 0; wave < MAX_WAVES; wave++) {
+    // Scenario 0: with cookies (rotated per wave). Scenario 1 (last wave only):
+    // no cookies, as a last-ditch attempt.
+    const scenarios = [];
+    const livePool = pool.filter((f) => !deadJars.has(f));
+    if (livePool.length > 0) scenarios.push({ jars: shuffle(livePool), label: 'cookies' });
+    if (wave === MAX_WAVES - 1) scenarios.push({ jars: [null], label: 'no-cookies' });
+    if (scenarios.length === 0) scenarios.push({ jars: [null], label: 'no-cookies' });
 
-    for (const client of clients) {
-      if (attempts >= maxAttempts || Date.now() - startedAt > RETRY_DEADLINE_MS) {
-        const err = createYoutubeError(lastError, pool.length > 0);
-        err.attempts = attempts;
-        err.timedOut = true;
-        throw err;
-      }
+    for (const scenario of scenarios) {
+      for (const jar of scenario.jars) {
+        const jarLabel = jar ? `jar:${pool.indexOf(jar) + 1}` : 'no-cookies';
+        const clients = shuffle(jar ? CLIENTS_WITH_COOKIES : CLIENTS_NO_COOKIES);
 
-      attempts++;
-      try {
-        logger.info(`[yt] attempt #${attempts} client=${client} ${scenario.label}`);
-        return await runYtdl(args, scenario.jar, client);
-      } catch (error) {
-        lastError = error;
-        const raw = errorText(error);
-        const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
-        logger.warn(`[yt] attempt #${attempts} client=${client} ${scenario.label} failed: ${short.slice(0, 260)}`);
+        for (const client of clients) {
+          if (Date.now() - startedAt > RETRY_DEADLINE_MS) {
+            const err = createYoutubeError(lastError, pool.length > 0);
+            err.attempts = attempts;
+            err.timedOut = true;
+            throw err;
+          }
 
-        // If this jar hit an authentication or bot error, break early to try the NEXT jar
-        if (scenario.jar && (isCookieError(raw) || isBotError(raw))) {
-          logger.warn(`[yt] ${scenario.label} blocked/expired — switching to next jar`);
-          break;
+          attempts++;
+          try {
+            logger.info(`[yt] attempt #${attempts} client=${client} ${jarLabel} (wave ${wave + 1})`);
+            if (client === 'default') {
+              return await runYtdl(args, jar);
+            }
+            return await runYtdl(
+              [...args, '--extractor-args', `youtube:player_client=${client}`],
+              jar,
+            );
+          } catch (error) {
+            lastError = error;
+            const raw = errorText(error);
+            const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
+            logger.warn(`[yt] attempt #${attempts} client=${client} ${jarLabel} failed: ${short.slice(0, 260)}`);
+
+            // A jar explicitly rejected as invalid is dead — drop it and move on.
+            if (jar && isCookieError(raw)) {
+              deadJars.add(jar);
+              logger.warn(`[yt] ${jarLabel} rejected as invalid — dropping this jar`);
+              break;
+            }
+
+            // Bot-check / rate-limit: back off briefly before the next attempt.
+            if (isBotError(raw)) {
+              await sleep(600 + wave * 900 + Math.floor(Math.random() * 400));
+            }
+          }
         }
       }
     }
@@ -221,8 +246,11 @@ export async function downloadYoutubeMp3({ url, speed = 1.0, amplify = 0, cookie
       '--no-simulate',
       cleanYoutubeUrl(url),
       '--output', `${tempBase}.%(ext)s`,
-      '--format', 'bestaudio/18/best',
+      '--format', 'bestaudio/best',
     ];
+    if (cookieFiles.length === 0) {
+      ytArgs.push('--downloader', 'aria2c', '--downloader-args', 'aria2c:-j 4 -x 4 -k 1M');
+    }
 
     logger.info(`[yt] download start video=${videoId} cookieJars=${cookieFiles.length} speed=${speed} amplify=${amplify}`);
 
