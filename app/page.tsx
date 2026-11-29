@@ -38,7 +38,6 @@ const DevPanel = dynamic(() => import('../components/DevPanel'), {
   ssr: false,
 });
 
-import VersionChecker from '../components/VersionChecker';
 import { ToastProvider } from '../components/Toast';
 import { cleanSongTitle } from '../lib/ui';
 import { useSavedAccounts } from '../hooks/useSavedAccounts';
@@ -168,35 +167,10 @@ export default function Home() {
     if (settings.youtubeCookies) setYoutubeCookies(settings.youtubeCookies);
   }, []);
 
-  // Periodic quota & status refresh (with Visibility State check & tab focus wake-up)
+  // Dev panel shortcut: Ctrl+Shift+D
   useEffect(() => {
     if (!unlocked) return;
 
-    const runQuotaRefresh = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        refreshAccountQuotas();
-      }
-    };
-
-    const runStatusRefresh = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        refreshPendingStatuses();
-      }
-    };
-
-    // Wake up and refresh immediately when user switches back to the tab
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        runStatusRefresh();
-        runQuotaRefresh();
-      }
-    };
-
-    const quotaTimer = setInterval(runQuotaRefresh, 60000);
-    const statusTimer = setInterval(runStatusRefresh, 8000);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    // Dev panel shortcut: Ctrl+Shift+D
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.shiftKey && (e.key === 'D' || e.key === 'd')) {
         e.preventDefault();
@@ -206,12 +180,8 @@ export default function Home() {
     document.addEventListener('keydown', onKey);
 
     return () => {
-      clearInterval(quotaTimer);
-      clearInterval(statusTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('keydown', onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unlocked]);
 
   const handlePinSubmit = (e: React.FormEvent) => {
@@ -352,7 +322,6 @@ export default function Home() {
 
   return (
     <ToastProvider>
-      <VersionChecker />
       <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] transition-colors duration-300">
         <TopBar
           savedAccounts={savedAccounts}
