@@ -167,8 +167,8 @@ export default function DevPanel({ isOpen, onClose, currentPin, onPinChanged }: 
   }, [isOpen, currentPin]);
 
   const handleSavePin = async () => {
-    if (pinInput.length < 4) {
-      toast('PIN minimal 4 karakter', 'error');
+    if (!pinInput || pinInput.trim().length < 3) {
+      toast('Password minimal 3 karakter', 'error');
       return;
     }
     setSavingPin(true);
@@ -176,17 +176,17 @@ export default function DevPanel({ isOpen, onClose, currentPin, onPinChanged }: 
       const res = await fetch('/api/dev/pin', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: pinInput }),
+        body: JSON.stringify({ pin: pinInput.trim() }),
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        onPinChanged(pinInput);
-        toast('PIN berhasil diganti', 'success');
+        onPinChanged(pinInput.trim());
+        toast('Password berhasil diganti', 'success');
       } else {
-        toast(data.error || 'Gagal ganti PIN', 'error');
+        toast(data.error || 'Gagal ganti password', 'error');
       }
     } catch {
-      toast('Gagal ganti PIN', 'error');
+      toast('Gagal ganti password', 'error');
     } finally {
       setSavingPin(false);
     }
@@ -260,31 +260,31 @@ export default function DevPanel({ isOpen, onClose, currentPin, onPinChanged }: 
           </SectionCard>
         </div>
 
-        {/* PIN Management */}
+        {/* Password Management */}
         <div className="brutal-card-sm p-4">
           <div className="mb-3 flex items-center gap-2 border-b-2 border-[var(--text)] pb-2">
             <KeyRound className="h-4 w-4" />
-            <h3 className="text-xs font-extrabold uppercase tracking-wide">PIN Management</h3>
+            <h3 className="text-xs font-extrabold uppercase tracking-wide">Password Management</h3>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[var(--text-50)]">
-                Access PIN
+                Access Password
               </label>
               <input
                 type="text"
                 value={pinInput}
-                onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                onChange={(e) => setPinInput(e.target.value)}
                 className="w-full rounded-lg border-2 border-[var(--text)] bg-[var(--bg)] px-4 py-2.5 font-mono text-sm font-semibold outline-none transition-colors focus:border-[var(--accent)]"
-                placeholder="Enter PIN"
+                placeholder="Enter new password (e.g. marimo90)"
               />
             </div>
             <Button onClick={handleSavePin} loading={savingPin} loadingText="Saving...">
-              Save PIN
+              Save Password
             </Button>
           </div>
           <p className="mt-2 text-[10px] text-[var(--text-50)]">
-            PIN disimpan di Supabase (table <code className="font-mono">app_settings</code>). Override env var <code className="font-mono">NEXT_PUBLIC_PIN</code>.
+            Password disimpan di Supabase (table <code className="font-mono">app_settings</code>). Override env var <code className="font-mono">NEXT_PUBLIC_PIN</code>.
           </p>
         </div>
 

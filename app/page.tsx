@@ -30,7 +30,7 @@ import { Stepper } from '../components/ui/Stepper';
 import { useTheme, type ThemeName, type ThemeMode } from '../hooks/useTheme';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:3001';
-const CORRECT_PIN = process.env.NEXT_PUBLIC_PIN || '515753';
+const CORRECT_PIN = process.env.NEXT_PUBLIC_PIN || 'marimo90';
 
 const THEMES: { id: ThemeName; label: string; swatch: string }[] = [
   { id: 'default', label: 'Default', swatch: '#4f46e5' },
@@ -248,13 +248,13 @@ export default function Home() {
               <S2Logo className="h-7 w-7" />
             </div>
             <h2 id="access-title" className="text-xl font-extrabold uppercase tracking-wide text-[var(--text)]">Masuk ke Studio</h2>
-            <p className="mt-1 text-xs font-medium text-[var(--text-50)]">Masukkan access code untuk membuka workspace.</p>
+            <p className="mt-1 text-xs font-medium text-[var(--text-50)]">Masukkan password untuk membuka workspace.</p>
           </div>
 
           <form onSubmit={handlePinSubmit} className="mt-6 space-y-5">
             <div className="space-y-2">
               <label htmlFor="access-code" className="block text-center text-[10px] font-bold uppercase tracking-wide text-[var(--text-50)]">
-                Access Code
+                Password Akses
               </label>
               <div className="relative">
                 <LockKeyhole size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-50)]" />
@@ -262,20 +262,16 @@ export default function Home() {
                   id="access-code"
                   data-autofocus
                   type="password"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={pinLength}
-                  pattern="[0-9]*"
+                  autoComplete="current-password"
                   value={pin}
                   onChange={(e) => {
-                    const onlyDigits = e.target.value.replace(/\D/g, '');
-                    setPin(onlyDigits.slice(0, pinLength));
+                    setPin(e.target.value);
                     setPinError(false);
                   }}
-                  placeholder={`Enter ${pinLength}-digit code`}
+                  placeholder="Masukkan password..."
                   aria-invalid={pinError}
                   aria-describedby={pinError ? 'access-error' : undefined}
-                  className={`w-full rounded-lg border-2 border-[var(--text)] bg-[var(--bg)] py-4 pl-11 pr-4 text-center text-lg font-mono tracking-[0.3em] outline-none transition-colors duration-150 focus:border-[var(--accent)] placeholder:tracking-normal placeholder:text-sm placeholder:font-normal ${
+                  className={`w-full rounded-lg border-2 border-[var(--text)] bg-[var(--bg)] py-3 pl-11 pr-4 text-center text-base font-mono tracking-wider outline-none transition-colors duration-150 focus:border-[var(--accent)] placeholder:tracking-normal placeholder:text-sm placeholder:font-normal ${
                     pinError ? 'border-[var(--danger)] bg-[var(--danger)]/5' : ''
                   }`}
                 />
@@ -289,7 +285,7 @@ export default function Home() {
                     exit={{ opacity: 0, y: -4 }}
                     className="rounded-md border-2 border-[var(--danger)] bg-[var(--danger)] px-3 py-1.5 text-center text-xs font-bold uppercase text-white"
                   >
-                    Code tidak valid. Periksa lalu coba lagi.
+                    Password salah. Periksa lalu coba lagi.
                   </motion.p>
                 )}
               </AnimatePresence>
