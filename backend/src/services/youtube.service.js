@@ -110,9 +110,9 @@ async function runYtdl(args, cookiesFile) {
     '--no-warnings',
     '--no-check-certificates',
     '--no-playlist',
-    '--socket-timeout', '20',
-    '--retries', '2',
-    '--fragment-retries', '2',
+    '--socket-timeout', '10',
+    '--retries', '1',
+    '--fragment-retries', '1',
     '--referer', 'https://www.youtube.com/',
     '--js-runtimes', 'node',
     '--extractor-args', `youtubepot-bgutilhttp:base_url=${YOUTUBE_POT_PROVIDER_URL}`,
@@ -120,7 +120,7 @@ async function runYtdl(args, cookiesFile) {
   if (cookiesFile) baseArgs.push('--cookies', cookiesFile);
 
   const { stdout } = await execFileAsync(YTDLP, [...baseArgs, ...args], {
-    timeout: 120000,
+    timeout: 30000,
     maxBuffer: 10 * 1024 * 1024,
   });
   return stdout;
@@ -128,8 +128,8 @@ async function runYtdl(args, cookiesFile) {
 
 // Player clients to rotate through. Order is shuffled per attempt so we don't
 // repeat the same (already block-listed) client first every single time.
-const CLIENTS_WITH_COOKIES = ['web', 'mweb', 'web_safari', 'tv', 'web_embedded', 'default'];
-const CLIENTS_NO_COOKIES = ['tv', 'web_embedded', 'mweb', 'android_vr', 'web_safari', 'ios', 'android', 'default'];
+const CLIENTS_WITH_COOKIES = ['web', 'tv'];
+const CLIENTS_NO_COOKIES = ['android', 'tv'];
 
 function shuffle(list) {
   const arr = [...list];
@@ -142,9 +142,9 @@ function shuffle(list) {
 
 // Each "wave" runs the given client list in random order. Multiple waves plus a
 // short backoff give transient YouTube bot-checks a chance to clear.
-const MAX_WAVES = 3;
+const MAX_WAVES = 1;
 // Hard ceiling for the whole retry loop so a request can't hang for minutes.
-const RETRY_DEADLINE_MS = 90 * 1000;
+const RETRY_DEADLINE_MS = 45 * 1000;
 
 /**
  * Try a command across every combination of cookie jar x player client.
