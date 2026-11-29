@@ -126,8 +126,8 @@ async function runYtdl(args, cookiesFile) {
   return stdout;
 }
 
-// Player clients to rotate through. Order is shuffled per attempt so we don't
-// repeat the same (already block-listed) client first every single time.
+// Player client preference. android + fresh PO token is the most reliable path
+// from datacenter IPs; cookie clients are the fallback.
 const CLIENTS_WITH_COOKIES = ['web', 'tv'];
 const CLIENTS_NO_COOKIES = ['android', 'tv'];
 
@@ -140,9 +140,8 @@ function shuffle(list) {
   return arr;
 }
 
-// Each "wave" runs the given client list in random order. Multiple waves plus a
-// short backoff give transient YouTube bot-checks a chance to clear.
-const MAX_WAVES = 1;
+// Upper bound on total yt-dlp invocations per request.
+const MAX_ATTEMPTS = 6;
 // Hard ceiling for the whole retry loop so a request can't hang for minutes.
 const RETRY_DEADLINE_MS = 45 * 1000;
 
@@ -156,63 +155,48 @@ const RETRY_DEADLINE_MS = 45 * 1000;
  */
 async function withRetry(args, cookieFiles) {
   const pool = Array.isArray(cookieFiles) ? cookieFiles.filter(Boolean) : [];
+  // All jars usually belong to the same account, so cap rotation to 2.
+  const jars = pool.slice(0, 2);
   let lastError;
   let attempts = 0;
   const startedAt = Date.now();
 
-  // Track jars that YouTube explicitly rejected so we don't keep retrying them.
-  const deadJars = new Set();
+  // No-cookies + android is the fastest path with a working PO token provider.
+  // Cookie jars stay as a secondary fallback.
+  const scenarios = [{ jar: null, label: 'no-cookies', clients: CLIENTS_NO_COOKIES }];
+  jars.forEach((jar, i) => {
+    scenarios.push({ jar, label: `jar:${i + 1}`, clients: CLIENTS_WITH_COOKIES });
+  });
 
-  for (let wave = 0; wave < MAX_WAVES; wave++) {
-    // Scenario 0: with cookies (rotated per wave). Scenario 1 (last wave only):
-    // no cookies, as a last-ditch attempt.
-    const scenarios = [];
-    const livePool = pool.filter((f) => !deadJars.has(f));
-    if (livePool.length > 0) scenarios.push({ jars: shuffle(livePool), label: 'cookies' });
-    if (wave === MAX_WAVES - 1) scenarios.push({ jars: [null], label: 'no-cookies' });
-    if (scenarios.length === 0) scenarios.push({ jars: [null], label: 'no-cookies' });
+  for (const scenario of scenarios) {
+    for (const client of scenario.clients) {
+      if (attempts >= MAX_ATTEMPTS || Date.now() - startedAt > RETRY_DEADLINE_MS) {
+        const err = createYoutubeError(lastError, pool.length > 0);
+        err.attempts = attempts;
+        err.timedOut = true;
+        throw err;
+      }
 
-    for (const scenario of scenarios) {
-      for (const jar of scenario.jars) {
-        const jarLabel = jar ? `jar:${pool.indexOf(jar) + 1}` : 'no-cookies';
-        const clients = shuffle(jar ? CLIENTS_WITH_COOKIES : CLIENTS_NO_COOKIES);
+      attempts++;
+      try {
+        logger.info(`[yt] attempt #${attempts} client=${client} ${scenario.label}`);
+        if (client === 'default') {
+          return await runYtdl(args, scenario.jar);
+        }
+        return await runYtdl(
+          [...args, '--extractor-args', `youtube:player_client=${client}`],
+          scenario.jar,
+        );
+      } catch (error) {
+        lastError = error;
+        const raw = errorText(error);
+        const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
+        logger.warn(`[yt] attempt #${attempts} client=${client} ${scenario.label} failed: ${short.slice(0, 260)}`);
 
-        for (const client of clients) {
-          if (Date.now() - startedAt > RETRY_DEADLINE_MS) {
-            const err = createYoutubeError(lastError, pool.length > 0);
-            err.attempts = attempts;
-            err.timedOut = true;
-            throw err;
-          }
-
-          attempts++;
-          try {
-            logger.info(`[yt] attempt #${attempts} client=${client} ${jarLabel} (wave ${wave + 1})`);
-            if (client === 'default') {
-              return await runYtdl(args, jar);
-            }
-            return await runYtdl(
-              [...args, '--extractor-args', `youtube:player_client=${client}`],
-              jar,
-            );
-          } catch (error) {
-            lastError = error;
-            const raw = errorText(error);
-            const short = raw.split('\n').find((l) => /ERROR|error:/i.test(l)) || raw.split('\n').find(Boolean) || '';
-            logger.warn(`[yt] attempt #${attempts} client=${client} ${jarLabel} failed: ${short.slice(0, 260)}`);
-
-            // A jar explicitly rejected as invalid is dead — drop it and move on.
-            if (jar && isCookieError(raw)) {
-              deadJars.add(jar);
-              logger.warn(`[yt] ${jarLabel} rejected as invalid — dropping this jar`);
-              break;
-            }
-
-            // Bot-check / rate-limit: back off briefly before the next attempt.
-            if (isBotError(raw)) {
-              await sleep(600 + wave * 900 + Math.floor(Math.random() * 400));
-            }
-          }
+        // Invalid jar: skip the rest of this jar's clients.
+        if (scenario.jar && isCookieError(raw)) {
+          logger.warn(`[yt] ${scenario.label} rejected as invalid — dropping this jar`);
+          break;
         }
       }
     }
